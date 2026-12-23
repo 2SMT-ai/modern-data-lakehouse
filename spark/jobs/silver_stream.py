@@ -15,8 +15,8 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import (DoubleType, LongType, StringType, StructField,
                                StructType, TimestampType)
 
-from common import (BRONZE_PATH, GOLD_BASE, QUARANTINE_PATH, SILVER_PATH,
-                    delta_table_exists, get_spark)
+from common import (BRONZE_PATH, GOLD_BASE, QUARANTINE_PATH, SILVER_CHECKPOINT,
+                    SILVER_PATH, delta_table_exists, get_spark)
 from quality_rules import DUPLICATE_RULE, RULES, add_quality_flags
 
 ALERT_THRESHOLD = float(os.getenv("DQ_ALERT_THRESHOLD", "0.15"))
@@ -173,7 +173,7 @@ parsed = (
 
 query = (
     parsed.writeStream.foreachBatch(process_batch)
-    .option("checkpointLocation", "s3a://silver/_checkpoints/orders")
+    .option("checkpointLocation", SILVER_CHECKPOINT)
     .trigger(processingTime="15 seconds")
     .start()
 )

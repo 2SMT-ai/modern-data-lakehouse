@@ -1,0 +1,7 @@
+# Copie ce fichier en terraform.tfvars (ignore par Git) et remplis tes valeurs.
+allowed_ssh_cidr   = "203.0.113.10/32"   # ton IP publique : curl -s ifconfig.me
+alert_email        = "toi@exemple.com"
+aws_region         = "eu-west-1"
+instance_type      = "t3.xlarge"
+monthly_budget_usd = 10
+auto_shutdown_hours = 8

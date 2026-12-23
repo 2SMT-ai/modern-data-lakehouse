@@ -8,6 +8,7 @@ MVN = "https://repo1.maven.org/maven2"
 JARS = [
     "io/delta/delta-spark_2.12/3.2.0/delta-spark_2.12-3.2.0.jar",
     "io/delta/delta-storage/3.2.0/delta-storage-3.2.0.jar",
+    "io/delta/delta-storage-s3-dynamodb/3.2.0/delta-storage-s3-dynamodb-3.2.0.jar",
     "org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar",
     "com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar",
 ]

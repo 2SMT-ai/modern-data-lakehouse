@@ -1,0 +1,177 @@
+# Deploiement AWS : meme pipeline qu'en local, mais S3 reel (pas de MinIO), aucun port ouvert
+# sur Internet (interfaces accessibles uniquement par tunnel SSH) et identifiants via role IAM.
+#
+#   docker compose --env-file .env.cloud -f docker-compose.cloud.yml up -d --build
+x-lakehouse-env: &lakehouse-env
+  S3_ENDPOINT: https://s3.${AWS_REGION:?}.amazonaws.com
+  S3_ACCESS_KEY: ""            # vide = role IAM de l'instance EC2
+  S3_SECRET_KEY: ""
+  S3_SSL: "true"
+  S3_PATH_STYLE: "false"
+  AWS_REGION: ${AWS_REGION:?}
+  BUCKET_BRONZE: ${BUCKET_BRONZE:?}
+  BUCKET_SILVER: ${BUCKET_SILVER:?}
+  BUCKET_GOLD: ${BUCKET_GOLD:?}
+  BUCKET_QUARANTINE: ${BUCKET_QUARANTINE:?}
+  DELTA_DYNAMODB_TABLE: ${DELTA_DYNAMODB_TABLE:?}
+  KAFKA_BOOTSTRAP: kafka:9092
+  KAFKA_TOPIC: orders
+  DQ_ALERT_THRESHOLD: 0.15
+
+x-spark: &spark
+  build: ./spark
+  image: lakehouse/spark:local
+  environment:
+    <<: *lakehouse-env
+    HOME: /tmp
+    PYSPARK_PYTHON: python3
+  volumes:
+    - ./spark/jobs:/opt/jobs:ro
+    - ./tests:/opt/tests:ro
+
+x-airflow: &airflow
+  build: ./airflow
+  image: lakehouse/airflow:local
+  environment:
+    <<: *lakehouse-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db/airflow
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:?}
+    SPARK_UI_ENABLED: "false"
+    SPARK_LOCAL_IP: 127.0.0.1
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags:ro
+    - ./spark/jobs:/opt/jobs:ro
+    - airflow_logs:/opt/airflow/logs
+
+services:
+  kafka:
+    image: apache/kafka:3.8.0
+    container_name: kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  producer:
+    build: ./producer
+    container_name: producer
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: orders
+      EVENTS_PER_SECOND: 5
+      DIRTY_RATIO: 0.08
+
+  spark-bronze:
+    <<: *spark
+    container_name: spark-bronze
+    command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g", "/opt/jobs/bronze_stream.py"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:4040:4040"
+    restart: unless-stopped
+
+  spark-silver:
+    <<: *spark
+    container_name: spark-silver
+    command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g", "/opt/jobs/silver_stream.py"]
+    depends_on:
+      - spark-bronze
+    ports:
+      - "127.0.0.1:4041:4040"
+    restart: unless-stopped
+
+  spark-gold:
+    <<: *spark
+    command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g", "/opt/jobs/gold_batch.py"]
+    profiles: ["batch"]
+
+  spark-quality:
+    <<: *spark
+    command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g", "/opt/jobs/quality_report.py"]
+    profiles: ["batch"]
+
+  spark-inspect:
+    <<: *spark
+    command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g", "/opt/jobs/inspect_lakehouse.py"]
+    profiles: ["batch"]
+
+  airflow-db:
+    image: postgres:16
+    container_name: airflow-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      retries: 10
+
+  airflow-init:
+    <<: *airflow
+    container_name: airflow-init
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - >
+        airflow db migrate &&
+        airflow users create --username admin --password "${AIRFLOW_ADMIN_PASSWORD:?}"
+        --firstname Admin --lastname User --role Admin --email admin@example.com || true
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+    restart: "no"
+
+  airflow-webserver:
+    <<: *airflow
+    container_name: airflow-webserver
+    command: webserver
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  airflow-scheduler:
+    <<: *airflow
+    container_name: airflow-scheduler
+    command: scheduler
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  kafka_data:
+  airflow_db:
+  airflow_logs:

@@ -159,6 +159,11 @@ services:
     command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g", "/opt/jobs/quality_report.py"]
     profiles: ["batch"]
 
+  spark-e2e:
+    <<: *spark
+    command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g", "/opt/jobs/e2e_check.py"]
+    profiles: ["batch"]
+
   spark-tests:
     <<: *spark
     command: ["/opt/spark/bin/spark-submit", "--master", "local[2]", "/opt/tests/run_tests.py"]

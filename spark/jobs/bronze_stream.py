@@ -5,7 +5,7 @@ Si une regle de nettoyage est fausse plus tard, on pourra tout rejouer depuis Br
 """
 from pyspark.sql import functions as F
 
-from common import BRONZE_PATH, KAFKA_BOOTSTRAP, KAFKA_TOPIC, get_spark
+from common import BRONZE_CHECKPOINT, BRONZE_PATH, KAFKA_BOOTSTRAP, KAFKA_TOPIC, get_spark
 
 spark = get_spark("bronze-stream")
 
@@ -37,7 +37,7 @@ query = (
     bronze.writeStream.format("delta")
     .outputMode("append")
     .partitionBy("ingestion_date")
-    .option("checkpointLocation", "s3a://bronze/_checkpoints/orders")
+    .option("checkpointLocation", BRONZE_CHECKPOINT)
     .trigger(processingTime="10 seconds")           # un micro-batch toutes les 10 s
     .start(BRONZE_PATH)
 )

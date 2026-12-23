@@ -1,0 +1,42 @@
+#!/bin/bash
+# Execute une seule fois, au premier demarrage de l'instance (cloud-init).
+# Suivi : tail -f /var/log/lakehouse-bootstrap.log
+set -euxo pipefail
+exec > >(tee -a /var/log/lakehouse-bootstrap.log) 2>&1
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update -y
+apt-get install -y ca-certificates curl git
+curl -fsSL https://get.docker.com | sh
+usermod -aG docker ubuntu
+
+# Swap de securite : evite qu'un pic de memoire Spark ne tue l'instance
+fallocate -l 4G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+
+git clone --branch ${repo_branch} --depth 1 ${repo_url} /home/ubuntu/lakehouse
+
+cat > /home/ubuntu/lakehouse/.env.cloud <<'ENVEOF'
+AWS_REGION=${aws_region}
+BUCKET_BRONZE=${bucket_bronze}
+BUCKET_SILVER=${bucket_silver}
+BUCKET_GOLD=${bucket_gold}
+BUCKET_QUARANTINE=${bucket_quarantine}
+DELTA_DYNAMODB_TABLE=${ddb_table}
+AIRFLOW_ADMIN_PASSWORD=${airflow_admin_password}
+AIRFLOW_SECRET_KEY=${airflow_secret_key}
+ENVEOF
+chmod 600 /home/ubuntu/lakehouse/.env.cloud
+chown -R ubuntu:ubuntu /home/ubuntu/lakehouse
+
+cd /home/ubuntu/lakehouse
+docker compose --env-file .env.cloud -f docker-compose.cloud.yml up -d --build
+echo "Lakehouse demarre"
+
+%{ if auto_shutdown_minutes > 0 ~}
+# Garde-fou : arret automatique (l'instance est arretee, pas detruite)
+shutdown -h +${auto_shutdown_minutes}
+%{ endif ~}

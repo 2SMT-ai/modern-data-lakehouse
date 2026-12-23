@@ -1,5 +1,7 @@
 # Modern Data Lakehouse
 
+![CI](https://github.com/2SMT-ai/modern-data-lakehouse/actions/workflows/ci.yml/badge.svg)
+
 Architecture Big Data de bout en bout : **Kafka -> Spark Structured Streaming -> Delta Lake sur stockage objet (MinIO/S3) -> controle qualite -> deploiement cloud**.
 
 ## Architecture
@@ -43,7 +45,7 @@ Producteur --> Kafka --> Spark Streaming --> Bronze (brut)
 - [x] Phase 2 : Spark Streaming -> Bronze / Silver / Gold (Delta Lake)
 - [x] Phase 3 : controle qualite + quarantaine
 - [x] Phase 4a : orchestration Airflow (3 DAGs)
-- [ ] Phase 4b : deploiement cloud (AWS)
+- [x] Phase 4b : validation cloud sans frais (CI GitHub + Codespaces) ; Terraform AWS fourni mais non deploye (budget)
 - [ ] Phase 5 : dashboard, documentation, demo
 
 ## Demarrage rapide
@@ -87,6 +89,22 @@ Interface : http://localhost:8081 (admin / admin - usage local uniquement).
 
 Bronze et Silver restent des jobs streaming permanents (conteneurs `spark-bronze` / `spark-silver`) ;
 Airflow orchestre les traitements batch, la surveillance et la maintenance.
+
+### Phase 4b : validation dans le cloud, sans frais
+
+- **CI GitHub Actions** (gratuite pour un depot public) : a chaque `push`, elle lance les tests, valide les fichiers
+  Docker Compose et Terraform, puis **demarre le pipeline complet** (Kafka, Spark, Delta, MinIO), le laisse tourner
+  et verifie les garanties du lakehouse : aucun doublon, aucune donnee invalide en Silver, rejets en quarantaine,
+  tables Gold remplies (`spark/jobs/e2e_check.py`).
+- **GitHub Codespaces** : ouvrir le depot > *Code* > *Codespaces* > *Create* lance une machine cloud (4 coeurs, 16 Go)
+  avec Docker ; puis `docker compose up -d --build`. Quota gratuit mensuel inclus dans le compte personnel.
+- **Infrastructure as code AWS** : Terraform pret dans [infra/](infra/README.md) (S3, DynamoDB, IAM, EC2, budget),
+  valide en CI mais **non deploye** faute de budget.
+
+### Infrastructure AWS (Terraform, non deployee)
+
+Infrastructure as code (Terraform) : buckets S3 chiffres, verrou DynamoDB pour Delta Lake, role IAM au moindre privilege,
+instance EC2 sans port ouvert, alerte de budget et arret automatique. Guide pas a pas : [infra/README.md](infra/README.md).
 
 | Service | URL |
 |---|---|

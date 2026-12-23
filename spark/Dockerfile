@@ -10,6 +10,7 @@ RUN set -eux; cd /opt/spark/jars; \
     for u in \
       io/delta/delta-spark_2.12/3.2.0/delta-spark_2.12-3.2.0.jar \
       io/delta/delta-storage/3.2.0/delta-storage-3.2.0.jar \
+      io/delta/delta-storage-s3-dynamodb/3.2.0/delta-storage-s3-dynamodb-3.2.0.jar \
       org/apache/spark/spark-sql-kafka-0-10_2.12/3.5.3/spark-sql-kafka-0-10_2.12-3.5.3.jar \
       org/apache/spark/spark-token-provider-kafka-0-10_2.12/3.5.3/spark-token-provider-kafka-0-10_2.12-3.5.3.jar \
       org/apache/kafka/kafka-clients/3.4.1/kafka-clients-3.4.1.jar \
