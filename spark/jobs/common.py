@@ -35,6 +35,7 @@ def get_spark(app_name: str) -> SparkSession:
         # Peu de donnees : 8 partitions de shuffle suffisent (200 par defaut = trop lent)
         .config("spark.sql.shuffle.partitions", "8")
         .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.ui.enabled", os.getenv("SPARK_UI_ENABLED", "true"))
         .getOrCreate()
     )
     spark.sparkContext.setLogLevel("WARN")

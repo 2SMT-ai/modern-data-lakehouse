@@ -14,6 +14,29 @@ x-spark: &spark
     - ./spark/jobs:/opt/jobs:ro
     - ./tests:/opt/tests:ro
 
+x-airflow: &airflow
+  build: ./airflow
+  image: lakehouse/airflow:local
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db/airflow
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:-lakehouse-dev-secret}
+    # Variables lues par les jobs Spark lances depuis les taches
+    S3_ENDPOINT: http://minio:9000
+    S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+    S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+    KAFKA_BOOTSTRAP: kafka:9092
+    KAFKA_TOPIC: orders
+    DQ_ALERT_THRESHOLD: 0.15
+    SPARK_UI_ENABLED: "false"
+    SPARK_LOCAL_IP: 127.0.0.1
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags:ro
+    - ./spark/jobs:/opt/jobs:ro
+    - airflow_logs:/opt/airflow/logs
+
 services:
   kafka:
     image: apache/kafka:3.8.0
@@ -155,5 +178,63 @@ services:
       BUCKETS_TO_EMPTY: silver,gold,quarantine
     profiles: ["tools"]
 
+  # ---------- Phase 4 : orchestration (demarrage : docker compose --profile orchestration up -d --build) ----------
+  airflow-db:
+    image: postgres:16
+    container_name: airflow-db
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      retries: 10
+    profiles: ["orchestration"]
+
+  airflow-init:
+    <<: *airflow
+    container_name: airflow-init
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - >
+        airflow db migrate &&
+        airflow users create --username admin --password admin
+        --firstname Admin --lastname User --role Admin --email admin@example.com || true
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+    restart: "no"
+    profiles: ["orchestration"]
+
+  airflow-webserver:
+    <<: *airflow
+    container_name: airflow-webserver
+    command: webserver
+    ports:
+      - "8081:8080"
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    profiles: ["orchestration"]
+
+  airflow-scheduler:
+    <<: *airflow
+    container_name: airflow-scheduler
+    command: scheduler
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    profiles: ["orchestration"]
+
 volumes:
   minio_data:
+  airflow_db:
+  airflow_logs:
