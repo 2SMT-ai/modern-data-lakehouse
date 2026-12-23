@@ -1,3 +1,19 @@
+x-spark: &spark
+  build: ./spark
+  image: lakehouse/spark:local
+  environment: &spark-env
+    HOME: /tmp
+    PYSPARK_PYTHON: python3
+    S3_ENDPOINT: http://minio:9000
+    S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+    S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+    KAFKA_BOOTSTRAP: kafka:9092
+    KAFKA_TOPIC: orders
+    DQ_ALERT_THRESHOLD: 0.15
+  volumes:
+    - ./spark/jobs:/opt/jobs:ro
+    - ./tests:/opt/tests:ro
+
 services:
   kafka:
     image: apache/kafka:3.8.0
@@ -77,6 +93,67 @@ services:
       KAFKA_TOPIC: orders
       EVENTS_PER_SECOND: 5
       DIRTY_RATIO: 0.08
+
+  # ---------- Phase 2 : traitements Spark ----------
+  spark-bronze:
+    <<: *spark
+    container_name: spark-bronze
+    command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g", "/opt/jobs/bronze_stream.py"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    ports:
+      - "4040:4040"
+    restart: unless-stopped
+
+  spark-silver:
+    <<: *spark
+    container_name: spark-silver
+    command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g", "/opt/jobs/silver_stream.py"]
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+      spark-bronze:
+        condition: service_started
+    ports:
+      - "4041:4040"
+    restart: unless-stopped
+
+  spark-gold:
+    <<: *spark
+    command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g", "/opt/jobs/gold_batch.py"]
+    profiles: ["batch"]
+
+  spark-inspect:
+    <<: *spark
+    command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g", "/opt/jobs/inspect_lakehouse.py"]
+    profiles: ["batch"]
+
+  spark-quality:
+    <<: *spark
+    command: ["/opt/spark/bin/spark-submit", "--driver-memory", "1g", "/opt/jobs/quality_report.py"]
+    profiles: ["batch"]
+
+  spark-tests:
+    <<: *spark
+    command: ["/opt/spark/bin/spark-submit", "--master", "local[2]", "/opt/tests/run_tests.py"]
+    profiles: ["batch"]
+
+  # Vide silver, gold et quarantine pour tout rejouer depuis Bronze (Bronze n'est jamais touche)
+  reset-derived:
+    build: ./init
+    command: ["python", "reset_buckets.py"]
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin123}
+      BUCKETS_TO_EMPTY: silver,gold,quarantine
+    profiles: ["tools"]
 
 volumes:
   minio_data:
